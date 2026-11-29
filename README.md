@@ -108,3 +108,9 @@ The manage page generates these commands for you.
 ## Stack
 
 Flask · gunicorn · gallery-dl · APScheduler · Bootstrap 5 · Docker
+
+---
+
+## License
+
+[MIT](LICENSE). Fork it, modify it, share it, just keep the copyright notice in.
