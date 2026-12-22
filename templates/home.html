@@ -2,56 +2,125 @@
 {% block main_class %}container-fluid px-4 pb-4{% endblock %}
 {% block content %}
 
-<div class="row mb-4">
-  <div class="col-12">
-    <div class="card shadow-sm">
-      <div class="card-body">
-        <h1 class="card-title mb-3">Welcome to Artillery</h1>
-        <p class="mb-3">
-          Artillery is your lightweight web front-end for
-          <code>gallery-dl</code>. Create repeatable download tasks, schedule
-          them with cron, and keep everything isolated per task folder.
-        </p>
-        {% if media_wall_enabled %}
-        <div class="d-flex align-items-center gap-3 mt-1">
-          <span class="small text-muted" style="white-space:nowrap;">Media wall scale</span>
-          <input id="media-wall-scale-range" class="form-range" type="range" min="1" max="16" step="1" style="width:min(220px,40vw);" />
-          <span id="media-wall-scale-label" class="small text-muted" style="min-width:5.5rem;white-space:nowrap;">4 columns</span>
-        </div>
-        {% endif %}
-      </div>
-    </div>
+<!-- Welcome strip: intro on the left, media wall controls on the right -->
+<div class="welcome-strip">
+  <div class="welcome-text">
+    <h1>Welcome to Artillery</h1>
+    <p>
+      A lightweight web front-end for <code>gallery-dl</code>: repeatable
+      download tasks, scheduled with cron, each isolated in its own folder.
+    </p>
   </div>
+  {% if media_wall_enabled %}
+  <div class="wall-controls">
+    <label for="media-wall-scale-range" class="wall-controls-label">Columns</label>
+    <input id="media-wall-scale-range" class="form-range" type="range" min="1" max="16" step="1" />
+    <span id="media-wall-scale-label" class="wall-controls-value">4</span>
+    <span class="wall-controls-sep" aria-hidden="true"></span>
+    <button type="button" id="media-wall-pause" class="wall-icon-btn" aria-label="Pause wall" title="Pause wall">
+      <svg class="icon-pause" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+      <svg class="icon-play" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4l13 8-13 8z"/></svg>
+    </button>
+    <button type="button" id="media-wall-shuffle" class="wall-icon-btn" aria-label="Shuffle wall" title="Shuffle">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg>
+    </button>
+    <button type="button" id="media-wall-fullscreen" class="wall-icon-btn" aria-label="Fullscreen wall" title="Fullscreen">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>
+    </button>
+  </div>
+  {% endif %}
 </div>
 
 {% if media_wall_enabled %}
 <!-- Media wall with infinite vertical scroll -->
-<div class="row media-wall-row">
-  <div class="col-12">
-    <div class="card shadow-sm"
-         data-media-wall-poll-interval="{{ media_wall_poll_interval|default(60) }}"
-         data-media-wall-sse="{{ '1' if media_wall_sse_enabled else '0' }}">
-      <div class="card-body">
+<div id="media-wall-panel" class="media-wall-panel"
+     data-media-wall-poll-interval="{{ media_wall_poll_interval|default(60) }}"
+     data-media-wall-sse="{{ '1' if media_wall_sse_enabled else '0' }}">
 
-        <div id="media-wall-loader" class="media-wall-loader">
-          <div class="spinner-border text-light" role="status"></div>
-          <span class="ms-2">Refreshing media wall...</span>
-        </div>
-
-        <div id="media-wall-empty" class="text-muted mb-0" {% if has_media %}style="display:none"{% endif %}>
-          No media cached yet. Run a task, then refresh the media wall.
-        </div>
-
-        <!-- Infinite scroll container -->
-        <div id="media-wall-container" class="media-wall-vertical" style="display:none;"></div>
-
-      </div>
-    </div>
+  <div id="media-wall-loader" class="media-wall-loader">
+    <div class="spinner-border spinner-border-sm" role="status"></div>
+    <span class="ms-2">Refreshing media wall...</span>
   </div>
+
+  <div id="media-wall-empty" class="text-muted mb-0" {% if has_media %}style="display:none"{% endif %}>
+    No media cached yet. Run a task, then refresh the media wall.
+  </div>
+
+  <!-- Infinite scroll container -->
+  <div id="media-wall-container" class="media-wall-vertical" style="display:none;"></div>
 </div>
+{% endif %}
 
 <style>
-  /* Full-height page layout */
+  /* ── Welcome strip ─────────────────────────────────────────────── */
+  .welcome-strip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem 1.25rem;
+    padding: 0.25rem 0 0.9rem;
+  }
+  .welcome-text { flex: 1 1 360px; min-width: 0; }
+  .welcome-text h1 {
+    font-size: 1.25rem;
+    font-weight: 600;
+    margin: 0;
+    color: var(--text-primary);
+  }
+  .welcome-text p {
+    margin: 0.15rem 0 0;
+    font-size: 0.82rem;
+    color: var(--text-muted);
+  }
+
+  .wall-controls {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-input);
+    border-radius: 10px;
+    padding: 0.35rem 0.5rem 0.35rem 0.9rem;
+  }
+  .wall-controls-label {
+    font-size: 0.82rem;
+    color: var(--text-muted);
+    white-space: nowrap;
+    margin: 0;
+  }
+  .wall-controls .form-range { width: min(180px, 30vw); }
+  .wall-controls-value {
+    min-width: 1.5rem;
+    text-align: right;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  .wall-controls-sep {
+    width: 1px;
+    height: 24px;
+    background: var(--border-input);
+  }
+  .wall-icon-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 38px;
+    height: 38px;
+    background: var(--bg-tertiary);
+    border: 1px solid var(--border-input);
+    border-radius: 8px;
+    color: var(--text-primary);
+    cursor: pointer;
+    transition: border-color 0.15s ease, color 0.15s ease;
+  }
+  .wall-icon-btn:hover { border-color: var(--focus-color); color: var(--focus-color); }
+  .wall-icon-btn:focus-visible { outline: 2px solid var(--focus-color); outline-offset: 2px; }
+  .wall-icon-btn .icon-play { display: none; }
+  .wall-icon-btn.is-paused .icon-play { display: block; }
+  .wall-icon-btn.is-paused .icon-pause { display: none; }
+  .wall-icon-btn.is-paused { color: var(--focus-color); border-color: var(--focus-color); }
+
+  /* ── Full-height page layout ───────────────────────────────────── */
   main {
     display: flex;
     flex-direction: column;
@@ -59,52 +128,49 @@
     padding-bottom: 0 !important;
     overflow: hidden;
   }
-  .media-wall-row {
+  .media-wall-panel {
     flex: 1;
     min-height: 0;
     display: flex;
     flex-direction: column;
     overflow: hidden;
+    padding-bottom: 1.5rem;
+    background: var(--bg-primary);
   }
-  .media-wall-row .col-12,
-  .media-wall-row .card,
-  .media-wall-row .card-body {
-    flex: 1;
-    min-height: 0;
-    overflow: hidden;
-    display: flex;
-    flex-direction: column;
-  }
+  .media-wall-panel:fullscreen { padding: 0; }
   #media-wall-container {
     flex: 1;
     min-height: 0;
   }
 
+  /* ── Wall columns ──────────────────────────────────────────────── */
   .media-wall-vertical {
     display: flex;
-    gap: 0;
+    gap: 6px;
     width: 100%;
     height: 100%;
     --media-scroll-duration: 320s;
-    --thumb-height: 90px;
   }
 
   .media-column {
     flex: 1 1 0;
+    min-width: 0;
     height: 100%;
     overflow: hidden;
     position: relative;
+    border-radius: 6px;
   }
 
   .media-strip-vertical {
     display: flex;
     flex-direction: column;
-    gap: 0;
     padding: 0;
     will-change: transform;
     min-height: 120%;
-    animation: scroll-up var(--media-scroll-duration) linear infinite !important;
-    animation-play-state: running !important;
+    animation: scroll-up var(--media-scroll-duration) linear infinite;
+  }
+  .media-wall-vertical.is-paused .media-strip-vertical {
+    animation-play-state: paused;
   }
 
   @keyframes scroll-up {
@@ -112,32 +178,57 @@
     100% { transform: translateY(-50%); }
   }
 
-  .media-strip-vertical,
-  .media-strip-vertical * {
-    animation-duration: var(--media-scroll-duration, 160s);
-  }
-
-  .media-item {
+  /* margin (not gap) keeps the -50% loop seamless */
+  .media-strip-vertical .media-item {
+    position: relative;
+    display: block;
     width: 100%;
-    height: var(--thumb-height);
+    height: auto;
+    margin: 0 0 6px;
+    border-radius: 6px;
     overflow: hidden;
-    border-radius: 0;
-    background: transparent;
-    display: flex;
-    justify-content: center;
-    align-items: center;
+    background: var(--bg-tertiary);
   }
 
-  .media-item img {
-    width: auto;
-    height: 100%;
-    max-width: 100%;
-    object-fit: contain;
-    background: transparent;
+  .media-strip-vertical .media-item a { display: block; }
+
+  .media-strip-vertical .media-item img {
+    display: block;
+    width: 100%;
+    height: auto;
+    max-height: 70vh;   /* keeps 1–2 column modes from going taller than the screen */
+    object-fit: cover;
   }
 
-  /* Patchwork sizing: vary item heights while preserving aspect ratio */
-  .media-strip-vertical .media-item { height: auto; }
+  .media-strip-vertical .media-item::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    box-shadow: inset 0 0 0 2px var(--focus-color);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.15s ease;
+  }
+  .media-strip-vertical .media-item:hover::after { opacity: 1; }
+
+  .media-item .media-cap {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    padding: 0.3rem 0.5rem;
+    background: rgba(0, 0, 0, 0.75);
+    color: #f4f4f5;
+    font-size: 0.7rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    opacity: 0;
+    transition: opacity 0.15s ease;
+    pointer-events: none;
+  }
+  .media-item:hover .media-cap { opacity: 1; }
 
   .media-wall-loader {
     display: none;
@@ -146,49 +237,36 @@
     margin-bottom: 0.75rem;
   }
 
+  @media (prefers-reduced-motion: reduce) {
+    .media-strip-vertical { animation: none; }
+  }
 </style>
 
+{% if media_wall_enabled %}
 <script>
 (function () {
+  const panel = document.getElementById("media-wall-panel");
   const loader = document.getElementById("media-wall-loader");
   const emptyMsg = document.getElementById("media-wall-empty");
   const container = document.getElementById("media-wall-container");
   const scaleRange = document.getElementById("media-wall-scale-range");
   const scaleLabel = document.getElementById("media-wall-scale-label");
+  const pauseBtn = document.getElementById("media-wall-pause");
+  const shuffleBtn = document.getElementById("media-wall-shuffle");
+  const fullscreenBtn = document.getElementById("media-wall-fullscreen");
 
   let lastSig = "";
+  let lastItems = [];
   let rowCount = 4;
   let refreshTimer = null;
   let es = null;
   let isVisible = !document.hidden;
   const scaleStorageKey = "mediaWallScale";
+  const pauseStorageKey = "mediaWallPaused";
 
   function getScaleValue() {
     const raw = scaleRange?.value || "4";
-    const value = Math.max(1, Math.min(16, parseInt(raw, 10) || 4));
-    return value;
-  }
-
-  function thumbHeightForScale(scale) {
-    switch (scale) {
-      case 1:  return 260;
-      case 2:  return 200;
-      case 3:  return 150;
-      case 4:  return 110;
-      case 5:  return 90;
-      case 6:  return 75;
-      case 7:  return 64;
-      case 8:  return 56;
-      case 9:  return 50;
-      case 10: return 44;
-      case 11: return 40;
-      case 12: return 36;
-      case 13: return 32;
-      case 14: return 29;
-      case 15: return 26;
-      case 16: return 24;
-      default: return 110;
-    }
+    return Math.max(1, Math.min(16, parseInt(raw, 10) || 4));
   }
 
   function buildColumns(scale) {
@@ -207,58 +285,119 @@
 
   function applyScale(scale) {
     rowCount = scale;
-    if (container) {
-      container.style.setProperty("--thumb-height", `${thumbHeightForScale(scale)}px`);
-    }
-    if (scaleLabel) {
-      scaleLabel.textContent = `${scale} ${scale === 1 ? "column" : "columns"}`;
-    }
+    if (scaleLabel) scaleLabel.textContent = String(scale);
     buildColumns(scale);
+  }
+
+  function setPaused(paused) {
+    if (container) container.classList.toggle("is-paused", paused);
+    if (pauseBtn) {
+      pauseBtn.classList.toggle("is-paused", paused);
+      const label = paused ? "Resume wall" : "Pause wall";
+      pauseBtn.setAttribute("aria-label", label);
+      pauseBtn.title = label;
+    }
+    localStorage.setItem(pauseStorageKey, paused ? "1" : "0");
   }
 
   function showLoader() { if (loader) loader.style.display = "flex"; }
   function hideLoader() { if (loader) loader.style.display = "none"; }
   function setEmpty(isEmpty) { if (emptyMsg) emptyMsg.style.display = isEmpty ? "" : "none"; }
 
+  function srcFor(item) {
+    const url = item.url || item;
+    const mtime = item.mtime || 0;
+    return url + (url.includes("?") ? "&" : "?") + "v=" + encodeURIComponent(mtime);
+  }
+
+  function captionFor(item) {
+    const name = item.name || String(item.url || item).split("/").pop();
+    if (!item.mtime) return name;
+    const d = new Date(item.mtime * 1000);
+    return name + " · " + d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  }
+
   function createItemsDOM(rowItems) {
     const fragment = document.createDocumentFragment();
     rowItems.forEach(item => {
-      const url = item.url || item;
-      const mtime = item.mtime || 0;
-      const src = url + (url.includes("?") ? "&" : "?") + "v=" + encodeURIComponent(mtime);
+      const src = srcFor(item);
 
       const itemDiv = document.createElement("div");
       itemDiv.className = "media-item";
 
       const img = document.createElement("img");
       img.src = src;
-      img.alt = "media";
+      img.alt = item.name || "media";
       img.loading = "lazy";
 
       const a = document.createElement("a");
       a.href = src;
       a.target = "_blank";
+      a.rel = "noopener";
       a.appendChild(img);
 
+      const cap = document.createElement("span");
+      cap.className = "media-cap";
+      cap.textContent = captionFor(item);
+
       itemDiv.appendChild(a);
+      itemDiv.appendChild(cap);
       fragment.appendChild(itemDiv);
     });
     return fragment;
   }
 
+  function renderWall(items) {
+    // Distribute images across N columns evenly
+    const rows = Array.from({ length: rowCount }, () => []);
+    items.forEach((item, idx) => { rows[idx % rowCount].push(item); });
+
+    // preload a small sample to ensure smooth transition
+    const preloadImgs = [];
+    rows.forEach(rowItems => {
+      for (let i = 0; i < Math.min(2, rowItems.length); i++) {
+        preloadImgs.push(new Promise(resolve => {
+          const p = new Image();
+          p.onload = () => resolve();
+          p.onerror = () => resolve();
+          p.src = srcFor(rowItems[i]);
+        }));
+      }
+    });
+
+    const swap = () => {
+      for (let r = 0; r < rowCount; r++) {
+        const oldStrip = document.getElementById(`strip-${r}`);
+        const newStrip = document.createElement("div");
+        newStrip.className = "media-strip-vertical";
+        newStrip.id = `strip-${r}`;
+        for (let dup = 0; dup < 4; dup++) {
+          newStrip.appendChild(createItemsDOM(rows[r]));
+        }
+        if (oldStrip && oldStrip.parentNode) {
+          oldStrip.parentNode.replaceChild(newStrip, oldStrip);
+        }
+      }
+      setEmpty(false);
+      container.style.display = "";
+      hideLoader();
+    };
+
+    Promise.all(preloadImgs).then(swap, swap);
+  }
+
   async function refresh() {
-    if (!isVisible) {
-      return;
-    }
+    if (!isVisible) return;
     showLoader();
     try {
       const res = await fetch("/mediawall/api/list_cache", { cache: "no-store" });
-      if (!res.ok) return;
+      if (!res.ok) { hideLoader(); return; }
 
       const data = await res.json();
       const items = (data.items || []);
 
       if (!items.length) {
+        lastItems = [];
         setEmpty(true);
         hideLoader();
         if (container) container.style.display = "none";
@@ -271,68 +410,32 @@
         return;
       }
       lastSig = sig;
-
-      // Distribute images across N columns evenly
-      const rows = Array.from({ length: rowCount }, () => []);
-      items.forEach((item, idx) => {
-        rows[idx % rowCount].push(item);
-      });
-
-      // preload a small sample to ensure smooth transition
-      const preloadImgs = [];
-      rows.forEach(rowItems => {
-        for (let i = 0; i < Math.min(2, rowItems.length); i++) {
-          preloadImgs.push(new Promise(resolve => {
-            const p = new Image();
-            const url = rowItems[i].url || rowItems[i];
-            const mtime = rowItems[i].mtime || 0;
-            const src = url + (url.includes("?") ? "&" : "?") + "v=" + encodeURIComponent(mtime);
-            p.onload = () => resolve();
-            p.onerror = () => resolve();
-            p.src = src;
-          }));
-        }
-      });
-
-      Promise.all(preloadImgs).then(() => {
-        for (let r = 0; r < rowCount; r++) {
-          const oldStrip = document.getElementById(`strip-${r}`);
-          const newStrip = document.createElement("div");
-          newStrip.className = "media-strip-vertical";
-          newStrip.id = `strip-${r}`;
-
-          for (let dup = 0; dup < 4; dup++) {
-            newStrip.appendChild(createItemsDOM(rows[r]).cloneNode(true));
-          }
-
-          if (oldStrip && oldStrip.parentNode) {
-            oldStrip.parentNode.replaceChild(newStrip, oldStrip);
-          }
-        }
-
-        setEmpty(false);
-        container.style.display = "";
-        hideLoader();
-      }).catch(() => {
-        for (let r = 0; r < rowCount; r++) {
-          const oldStrip = document.getElementById(`strip-${r}`);
-          const newStrip = document.createElement("div");
-          newStrip.className = "media-strip-vertical";
-          newStrip.id = `strip-${r}`;
-          for (let dup = 0; dup < 4; dup++) {
-            newStrip.appendChild(createItemsDOM(rows[r]).cloneNode(true));
-          }
-          if (oldStrip && oldStrip.parentNode) {
-            oldStrip.parentNode.replaceChild(newStrip, oldStrip);
-          }
-        }
-        setEmpty(false);
-        container.style.display = "";
-        hideLoader();
-      });
+      lastItems = items;
+      renderWall(items);
     } catch (e) {
       hideLoader();
       console.error("media wall refresh error:", e);
+    }
+  }
+
+  function shuffle() {
+    if (!lastItems.length) return;
+    const items = lastItems.slice();
+    for (let i = items.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [items[i], items[j]] = [items[j], items[i]];
+    }
+    renderWall(items);
+  }
+
+  function toggleFullscreen() {
+    if (!panel) return;
+    if (document.fullscreenElement) {
+      document.exitFullscreen?.();
+    } else if (panel.requestFullscreen) {
+      panel.requestFullscreen().catch(() => {});
+    } else if (panel.webkitRequestFullscreen) {
+      panel.webkitRequestFullscreen();
     }
   }
 
@@ -349,9 +452,7 @@
 
   document.addEventListener("visibilitychange", () => {
     isVisible = !document.hidden;
-    if (isVisible) {
-      refresh();
-    }
+    if (isVisible) refresh();
   });
 
   document.addEventListener("DOMContentLoaded", () => {
@@ -364,18 +465,23 @@
         const nextScale = getScaleValue();
         localStorage.setItem(scaleStorageKey, String(nextScale));
         applyScale(nextScale);
-        lastSig = "";
-        refresh();
+        if (lastItems.length) renderWall(lastItems);
       });
     } else {
       applyScale(rowCount);
     }
 
+    setPaused(localStorage.getItem(pauseStorageKey) === "1");
+    pauseBtn?.addEventListener("click", () => {
+      setPaused(!container.classList.contains("is-paused"));
+    });
+    shuffleBtn?.addEventListener("click", shuffle);
+    fullscreenBtn?.addEventListener("click", toggleFullscreen);
+
     refresh();
 
-    const card = container?.closest(".card");
-    const pollIntervalAttr = card?.getAttribute("data-media-wall-poll-interval");
-    const sseEnabledAttr = card?.getAttribute("data-media-wall-sse") === "1";
+    const pollIntervalAttr = panel?.getAttribute("data-media-wall-poll-interval");
+    const sseEnabledAttr = panel?.getAttribute("data-media-wall-sse") === "1";
     const pollIntervalSec = Math.max(1, parseInt(pollIntervalAttr || "60", 10));
     refreshTimer = setInterval(refresh, pollIntervalSec * 1000);
 
@@ -392,7 +498,6 @@
   });
 })();
 </script>
-
 {% endif %}
 
 {% endblock %}
