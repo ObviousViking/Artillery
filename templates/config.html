@@ -155,29 +155,22 @@
                             </label>
                         </form>
 
-                        <form method="post" action="{{ url_for('config_page') }}#tabMediaWall" class="row g-2 align-items-center">
-                            <input type="hidden" name="action" value="mediawall_settings">
-                            <div class="col-auto">
-                                <label class="form-label mb-0" for="mediaWallScanCron">Scan schedule (cron)</label>
-                            </div>
-                            <div class="col-auto">
-                                <input type="text" class="form-control form-control-sm" id="mediaWallScanCron"
-                                    name="media_wall_scan_cron" value="{{ media_wall_scan_cron }}">
-                            </div>
-                            <div class="col-auto">
-                                <button type="submit" class="btn btn-sm btn-neutral">Save</button>
-                            </div>
+                        <p class="small mb-3">
+                            The wall updates automatically when a task finishes: the newest files that run
+                            downloaded are copied into <code>/config/media_wall</code>, keeping the latest
+                            {{ media_wall_copy_limit }}. Runs that download nothing leave the wall as it is.
+                            Artillery never scans your downloads folder on a schedule, so idle drives can stay spun down.
+                        </p>
+
+                        {% if media_wall_enabled %}
+                        <form method="post" action="{{ url_for('mediawall_refresh') }}" class="mb-2">
+                            <button type="submit" class="btn btn-sm btn-neutral">Rebuild from latest task runs</button>
                         </form>
-
-
-                        <div class="form-text mt-2">
-                            Example: <code>*/1 * * * *</code> (every minute), <code>*/5 * * * *</code> (every 5 minutes)
+                        <div class="form-text">
+                            Clears the wall and refills it from each task's most recent run. Those files may have
+                            moved to the array since, so this can spin drives up.
                         </div>
-
-                        <div class="form-text mt-3">
-                            Toggle to enable/disable the media wall. When enabled, images in the
-                            <code>/config/media_wall</code> folder will be displayed on the home page.
-                        </div>
+                        {% endif %}
                     </div>
                 </div>
             </div>

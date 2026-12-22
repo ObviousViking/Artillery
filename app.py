@@ -17,7 +17,6 @@ import logging
 import signal
 import faulthandler
 import hashlib
-import random
 import secrets
 import atexit
 import sqlite3
@@ -348,7 +347,6 @@ def _record_run(task_folder: str, success: bool, duration: float, stopped: bool)
 # ---------------------------------------------------------------------
 
 MEDIA_WALL_DIR = os.path.join(CONFIG_ROOT, "media_wall")
-MEDIA_WALL_SCAN_CRON_FILE = os.path.join(CONFIG_ROOT, "mediawall_scan_cron.txt")
 MEDIA_WALL_ENABLED_FILE = os.path.join(CONFIG_ROOT, "mediawall_enabled.txt")
 
 MEDIA_WALL_REFRESH_LOCK   = threading.Lock()
@@ -368,12 +366,10 @@ MEDIA_WALL_ROWS = 3
 MEDIA_WALL_ENABLED_DEFAULT = os.environ.get("MEDIA_WALL_ENABLED", "1") == "1"
 MEDIA_WALL_ITEMS_ON_PAGE = int(os.environ.get("MEDIA_WALL_ITEMS", "45"))
 MEDIA_WALL_CACHE_VIDEOS = os.environ.get("MEDIA_WALL_CACHE_VIDEOS", "0") == "1"
+# Max files kept in the media wall pool (CONFIG_DIR/media_wall). New files
+# from each finished task run push the oldest ones out.
 MEDIA_WALL_COPY_LIMIT = int(os.environ.get("MEDIA_WALL_COPY_LIMIT", "100"))
-MEDIA_WALL_AUTO_INGEST_ON_TASK_END = os.environ.get("MEDIA_WALL_AUTO_INGEST_ON_TASK_END", "1") == "1"
-MEDIA_WALL_AUTO_REFRESH_ON_TASK_END = os.environ.get("MEDIA_WALL_AUTO_REFRESH_ON_TASK_END", "1") == "1"
-MEDIA_WALL_MIN_REFRESH_SECONDS = int(os.environ.get("MEDIA_WALL_MIN_REFRESH_SECONDS", "300"))
 MEDIA_WALL_SSE_ENABLED = os.environ.get("MEDIA_WALL_SSE", "0") == "1"
-MEDIA_WALL_SCAN_CRON_DEFAULT = os.environ.get("MEDIA_WALL_SCAN_CRON", "*/1 * * * *")
 MEDIA_WALL_POLL_INTERVAL = int(os.environ.get("MEDIA_WALL_POLL_INTERVAL", "60"))
 MEDIA_WALL_LOG_TAIL_LINES = int(os.environ.get("MEDIA_WALL_LOG_TAIL_LINES", "2000"))
 RECENT_DOWNLOADS_PER_TASK = int(os.environ.get("RECENT_DOWNLOADS_PER_TASK", "20"))
@@ -539,14 +535,6 @@ def _get_media_wall_enabled() -> bool:
 
 def _set_media_wall_enabled(value: bool) -> None:
     write_text(MEDIA_WALL_ENABLED_FILE, "1" if value else "0")
-
-def _get_media_wall_scan_cron() -> str:
-    raw = read_text(MEDIA_WALL_SCAN_CRON_FILE)
-    expr = (raw or MEDIA_WALL_SCAN_CRON_DEFAULT).strip()
-    return expr if croniter.is_valid(expr) else MEDIA_WALL_SCAN_CRON_DEFAULT
-
-def _set_media_wall_scan_cron(expr: str) -> None:
-    write_text(MEDIA_WALL_SCAN_CRON_FILE, expr.strip())
 
 # In-memory cache to reduce repeated disk reads on /tasks
 _TASK_CACHE = {}
@@ -835,164 +823,138 @@ def _recent_downloads_from_log(log_path: str, limit: int) -> List[dict]:
 
     return items
 
-def _clean_dir(path: str):
-    os.makedirs(path, exist_ok=True)
-    for fn in os.listdir(path):
-        try:
-            os.remove(os.path.join(path, fn))
-        except Exception:
-            app.logger.warning("Could not remove media wall cache file %s", fn, exc_info=True)
-
-def _refresh_media_wall_cache_from_downloads() -> dict:
-    ensure_data_dirs(ensure_downloads=True)
-
+def _media_wall_allowed_exts() -> set:
     allowed = set(IMAGE_EXTS)
     if MEDIA_WALL_CACHE_VIDEOS:
-        allowed |= set(VIDEO_EXTS)
+        allowed |= VIDEO_EXTS
+    return allowed
 
-    if not MEDIA_WALL_REFRESH_LOCK.acquire(blocking=False):
-        app.logger.info("mediawall: refresh skipped (lock busy)")
-        return {"picked": 0, "copied": 0, "skipped": 1}
 
+def _new_downloads_from_log(log_path: str, limit: int) -> List[str]:
+    """Relative paths (under DOWNLOADS_ROOT) of media gallery-dl actually
+    downloaded according to this log, newest first, at most 'limit'.
+
+    gallery-dl writes to a non-terminal stdout as one path per line for a
+    download and "# <path>" for a file it skipped (already in the archive /
+    already on disk). Skipped files are old and could live on any array disk,
+    so they're ignored — only freshly written files are picked up."""
+    if limit <= 0 or not os.path.exists(log_path):
+        return []
+    allowed = _media_wall_allowed_exts()
+    found: List[str] = []
+    seen = set()
+    for raw in reversed(_tail_lines(log_path, max_lines=MEDIA_WALL_LOG_TAIL_LINES)):
+        line = _ANSI_RE.sub("", raw).strip()
+        # "#" = gallery-dl skip marker; "$" = the command line Artillery logs.
+        if not line or line.startswith(("#", "$")):
+            continue
+        rel = _extract_relpath_from_log_line(line, DOWNLOADS_ROOT)
+        if not rel or rel in seen:
+            continue
+        if os.path.splitext(rel)[1].lower() not in allowed:
+            continue
+        seen.add(rel)
+        found.append(rel)
+        if len(found) >= limit:
+            break
+    return found
+
+
+def _prune_media_wall_pool(keep: int) -> int:
+    """Delete the oldest pool files (by mtime = time added) beyond 'keep'."""
     try:
-        app.logger.info("mediawall: refresh started (cache_videos=%s, copy_limit=%s)", MEDIA_WALL_CACHE_VIDEOS, MEDIA_WALL_COPY_LIMIT)
-        items = set()
+        entries = []
+        for fn in os.listdir(MEDIA_WALL_DIR):
+            p = os.path.join(MEDIA_WALL_DIR, fn)
+            if fn.endswith(".tmp") or not os.path.isfile(p):
+                continue
+            entries.append((os.path.getmtime(p), p))
+    except OSError:
+        return 0
+    entries.sort(reverse=True)
+    removed = 0
+    for _mt, p in entries[keep:]:
+        try:
+            os.remove(p)
+            removed += 1
+        except OSError:
+            app.logger.warning("Could not remove old media wall file %s", p, exc_info=True)
+    return removed
 
-        tasks_seen = 0
-        if os.path.isdir(TASKS_ROOT):
-            for slug in sorted(os.listdir(TASKS_ROOT)):
-                task_dir = os.path.join(TASKS_ROOT, slug)
-                if not os.path.isdir(task_dir):
-                    continue
-                log_path = os.path.join(task_dir, "logs.txt")
-                if not os.path.exists(log_path):
-                    continue
-                tasks_seen += 1
-                try:
-                    for line in _tail_lines(log_path, max_lines=MEDIA_WALL_LOG_TAIL_LINES):
-                        rel = _extract_relpath_from_log_line(line, DOWNLOADS_ROOT)
-                        if not rel:
-                            continue
-                        ext = os.path.splitext(rel)[1].lower()
-                        if ext in allowed:
-                            src = os.path.join(DOWNLOADS_ROOT, rel)
-                            if os.path.isfile(src):
-                                items.add(rel)
-                except Exception:
-                    continue
-        app.logger.info("mediawall: scanned logs (tasks=%s, items=%s)", tasks_seen, len(items))
 
-        if not items:
-            app.logger.info("mediawall: no log items found, scanning downloads...")
-            for root, _dirs, files in os.walk(DOWNLOADS_ROOT):
-                for fn in files:
-                    ext = os.path.splitext(fn)[1].lower()
-                    if ext not in allowed:
-                        continue
-                    path = os.path.join(root, fn)
-                    rel = os.path.relpath(path, DOWNLOADS_ROOT)
-                    if os.path.isfile(path):
-                        items.add(rel)
+def _ingest_media_wall_from_log(log_path: str) -> dict:
+    """Copy the files a task run just downloaded into the media wall pool.
 
-        if not items:
-            app.logger.info("mediawall: refresh found 0 items")
-            return {"picked": 0, "copied": 0}
+    This is the ONLY automatic path that reads from DOWNLOADS_ROOT, and it
+    only touches files written moments ago by that run (so on Unraid they're
+    usually still on the cache pool, and the disk is awake anyway). If the
+    run downloaded nothing, the wall is left exactly as it was."""
+    rels = _new_downloads_from_log(log_path, MEDIA_WALL_COPY_LIMIT)
+    if not rels:
+        return {"copied": 0, "failed": 0, "pruned": 0}
 
-        items_list = list(items)
-        pick_count = min(MEDIA_WALL_COPY_LIMIT, len(items_list))
-        picked = random.sample(items_list, k=pick_count)
-
-        _clean_dir(MEDIA_WALL_DIR)
-
-        copied = 0
-        failed = 0
-        for rel in picked:
+    os.makedirs(MEDIA_WALL_DIR, exist_ok=True)
+    copied = failed = 0
+    with MEDIA_WALL_REFRESH_LOCK:
+        now = time.time()
+        # rels is newest-first; stamp older files slightly earlier so the
+        # pool's mtime order matches download order when pruning.
+        for i, rel in enumerate(rels):
             src = os.path.join(DOWNLOADS_ROOT, rel)
             dst = os.path.join(MEDIA_WALL_DIR, _cache_name_for_relpath(rel))
             tmp = dst + ".tmp"
             try:
-                if not os.path.isfile(src):
-                    failed += 1
-                    continue
-                shutil.copy2(src, tmp)
+                shutil.copyfile(src, tmp)
                 os.replace(tmp, dst)
+                stamp = now - i * 0.001
+                os.utime(dst, (stamp, stamp))
                 copied += 1
+            except FileNotFoundError:
+                failed += 1  # moved/renamed by a postprocessor, or a false log match
             except Exception:
                 failed += 1
                 app.logger.warning("Could not copy media wall file %s", rel, exc_info=True)
-                try:
-                    if os.path.exists(tmp):
+            finally:
+                if os.path.exists(tmp):
+                    try:
                         os.remove(tmp)
-                except Exception:
-                    app.logger.debug("Could not remove tmp file %s", tmp)
+                    except OSError:
+                        pass
+        pruned = _prune_media_wall_pool(MEDIA_WALL_COPY_LIMIT) if copied else 0
 
-        app.logger.info("mediawall: refresh completed (picked=%s, copied=%s, failed=%s)", len(picked), copied, failed)
-        return {"picked": len(picked), "copied": copied, "failed": failed}
-    finally:
-        MEDIA_WALL_REFRESH_LOCK.release()
+    app.logger.info("mediawall: ingested %s (copied=%s, failed=%s, pruned=%s)",
+                    log_path, copied, failed, pruned)
+    return {"copied": copied, "failed": failed, "pruned": pruned}
 
-_MEDIA_WALL_SCAN_THREAD_STARTED = False
 
-def _media_wall_scan_worker():
-    last_minute = None
-    last_expr = None
-    next_run = None
-    last_status_minute = None
+def _rebuild_media_wall_from_task_logs() -> dict:
+    """Manual rebuild: clear the pool and re-ingest from every task's latest
+    run log. Only runs when the user asks for it — those files may have
+    been moved to the array since, so this can spin disks up."""
+    if os.path.isdir(MEDIA_WALL_DIR):
+        with MEDIA_WALL_REFRESH_LOCK:
+            for fn in os.listdir(MEDIA_WALL_DIR):
+                try:
+                    os.remove(os.path.join(MEDIA_WALL_DIR, fn))
+                except OSError:
+                    app.logger.warning("Could not remove media wall file %s", fn, exc_info=True)
+    total = {"copied": 0, "failed": 0, "pruned": 0}
+    if os.path.isdir(TASKS_ROOT):
+        logs = []
+        for slug in os.listdir(TASKS_ROOT):
+            p = os.path.join(TASKS_ROOT, slug, "logs.txt")
+            if os.path.isfile(p):
+                logs.append((os.path.getmtime(p), p))
+        # Oldest run first, so the most recent run's files end up newest.
+        for _mt, p in sorted(logs):
+            r = _ingest_media_wall_from_log(p)
+            for k in total:
+                total[k] += r[k]
+    return total
 
-    # one-time warmup if enabled and cache empty
-    app.logger.info("mediawall: scan worker started (enabled=%s)", MEDIA_WALL_ENABLED)
-
-    if MEDIA_WALL_ENABLED and not os.listdir(MEDIA_WALL_DIR):
-        app.logger.info("mediawall: warmup refresh (cache empty)")
-        _refresh_media_wall_cache_from_downloads()
-        touch_mediawall_notify()
-
-    while True:
-        if not MEDIA_WALL_ENABLED:
-            time.sleep(2)
-            continue
-
-        expr = _get_media_wall_scan_cron()
-        now = dt.datetime.now()
-        now_minute = now.replace(second=0, microsecond=0)
-        minute_key = now_minute.strftime("%Y-%m-%d %H:%M")
-
-        if expr != last_expr:
-            last_expr = expr
-            try:
-                next_run = croniter(expr, now_minute).get_next(dt.datetime)
-                app.logger.info("mediawall: schedule updated expr='%s', next_run=%s", expr, next_run)
-            except Exception:
-                app.logger.warning("mediawall: invalid cron expr '%s'", expr)
-                next_run = None
-
-        if next_run and now_minute >= next_run and minute_key != last_minute:
-            last_minute = minute_key
-            app.logger.info("mediawall: trigger refresh at %s (expr='%s')", now_minute, expr)
-            _refresh_media_wall_cache_from_downloads()
-            touch_mediawall_notify()
-            try:
-                next_run = croniter(expr, now_minute).get_next(dt.datetime)
-                app.logger.info("mediawall: next_run=%s", next_run)
-            except Exception:
-                app.logger.warning("mediawall: failed to compute next run for expr '%s'", expr)
-                next_run = None
-        elif minute_key != last_status_minute:
-            last_status_minute = minute_key
-            app.logger.info("mediawall: waiting (now=%s, next_run=%s, expr='%s')", now_minute, next_run, expr)
-
-        time.sleep(5)
-
-def _start_media_wall_scan_thread():
-    global _MEDIA_WALL_SCAN_THREAD_STARTED
-    if _MEDIA_WALL_SCAN_THREAD_STARTED:
-        return
-    _MEDIA_WALL_SCAN_THREAD_STARTED = True
-    threading.Thread(target=_media_wall_scan_worker, daemon=True).start()
 
 # Initialize persisted media wall state
 MEDIA_WALL_ENABLED = _get_media_wall_enabled()
-_start_media_wall_scan_thread()
 
 def load_tasks():
     now = time.time()
@@ -1141,8 +1103,6 @@ def mediawall_toggle():
         MEDIA_WALL_ENABLED = not MEDIA_WALL_ENABLED
         new_value = MEDIA_WALL_ENABLED
     _set_media_wall_enabled(new_value)
-    if new_value:
-        _start_media_wall_scan_thread()
     status = "enabled" if new_value else "disabled"
     os.environ["MEDIA_WALL_ENABLED"] = "1" if new_value else "0"
     flash(f"Media wall {status}", "success")
@@ -1152,21 +1112,18 @@ def mediawall_toggle():
 def mediawall_refresh():
     if not MEDIA_WALL_ENABLED:
         flash("Media wall is disabled.", "error")
-        return redirect(url_for("config_page"))
-    def _run_refresh():
-        result = _refresh_media_wall_cache_from_downloads()
+        return redirect(url_for("config_page") + "#tabMediaWall")
+    def _run_rebuild():
+        result = _rebuild_media_wall_from_task_logs()
         touch_mediawall_notify()
         app.logger.info(
-            "mediawall: manual refresh done (picked=%s, copied=%s, failed=%s, skipped=%s)",
-            result.get("picked", 0),
-            result.get("copied", 0),
-            result.get("failed", 0),
-            result.get("skipped", 0),
+            "mediawall: manual rebuild done (copied=%s, failed=%s, pruned=%s)",
+            result["copied"], result["failed"], result["pruned"],
         )
 
-    threading.Thread(target=_run_refresh, daemon=True).start()
-    flash("Media wall refresh started.", "success")
-    return redirect(url_for("config_page"))
+    threading.Thread(target=_run_rebuild, daemon=True).start()
+    flash("Media wall rebuild started from each task's latest run.", "success")
+    return redirect(url_for("config_page") + "#tabMediaWall")
 
 # ---------------------------------------------------------------------
 # Cached wall file route (fast: served from /config/media_wall)
@@ -1264,7 +1221,6 @@ def home():
         recent_rows=recent_rows,
         has_media=has_media,
         media_wall_enabled=MEDIA_WALL_ENABLED,
-        media_wall_scan_cron=_get_media_wall_scan_cron(),
         media_wall_poll_interval=MEDIA_WALL_POLL_INTERVAL,
         media_wall_sse_enabled=MEDIA_WALL_SSE_ENABLED,
     )
@@ -1480,7 +1436,6 @@ def api_tasks():
 def config_page():
     ensure_data_dirs(ensure_downloads=False)
     config_text = read_text(CONFIG_FILE) or ""
-    scan_cron = _get_media_wall_scan_cron()
     config_error_line = None
     config_error_col = None
 
@@ -1516,14 +1471,6 @@ def config_page():
                 flash("Default gallery-dl config downloaded from GitHub.", "success")
             except Exception as exc:
                 flash(f"Failed to fetch default config: {exc}", "error")
-        elif action == "mediawall_settings":
-            raw = request.form.get("media_wall_scan_cron", "").strip()
-            if croniter.is_valid(raw):
-                _set_media_wall_scan_cron(raw)
-                scan_cron = raw
-                flash("Media wall schedule saved.", "success")
-            else:
-                flash("Invalid cron schedule.", "error")
         elif action == "task_settings":
             try:
                 v = int(request.form.get("task_concurrent_max", "5"))
@@ -1537,7 +1484,7 @@ def config_page():
         config_text=config_text,
         config_path=CONFIG_FILE,
         media_wall_enabled=MEDIA_WALL_ENABLED,
-        media_wall_scan_cron=scan_cron,
+        media_wall_copy_limit=MEDIA_WALL_COPY_LIMIT,
         task_concurrent_max=_task_max_concurrent,
         tasks=load_tasks(),
         gdl_version=_get_tool_version("gallery-dl"),
@@ -2223,11 +2170,21 @@ def run_task_background(task_folder: str):
             except Exception:
                 app.logger.debug("Could not remove lock/pid file %s in cleanup", p)
 
+        # Feed the media wall from what THIS run just downloaded (logs.txt
+        # was rotated at the start, so it only holds this run). Runs even on
+        # a failed/stopped run — partial runs still grab files. If nothing
+        # new was downloaded the wall is left untouched.
+        if MEDIA_WALL_ENABLED:
+            try:
+                if _ingest_media_wall_from_log(logs_path)["copied"]:
+                    touch_mediawall_notify()
+            except Exception:
+                app.logger.exception("mediawall: ingest failed for %s", task_folder)
+
         try:
             slug = os.path.basename(task_folder.rstrip("/"))
             _TASK_CACHE.pop(slug, None)
             _invalidate_task_cache()
-            touch_mediawall_notify()
             app.logger.info("task %s finished", slug)
         except Exception:
             app.logger.exception("Error in post-run cleanup for %s", task_folder)
